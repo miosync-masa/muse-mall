@@ -37,18 +37,43 @@ _load_dotenv()
 SERVICE = MallService(storage_from_env(os.environ))
 
 
+_UPSTASH = SERVICE.storage if isinstance(SERVICE.storage, UpstashStorage) else None
+
+
 def _check_storage():
-    """If Upstash is configured but unreachable (bad URL/token, quotes
-    pasted into env values, ...), log loudly and fall back to in-memory
-    storage so the site still serves instead of dying per-request."""
-    if isinstance(SERVICE.storage, UpstashStorage):
+    """If Upstash is configured but unreachable, log loudly (including the
+    exact URL as loaded, so bad env values are visible) and fall back to
+    in-memory storage so the site still serves. A background thread keeps
+    retrying and swaps Upstash back in once it answers."""
+    if _UPSTASH is None:
+        return
+    print(f"Upstash URL as loaded: {_UPSTASH._url!r}", flush=True)
+    import time
+    for attempt in range(3):
         try:
-            SERVICE.storage.get("__mall_health__")
+            _UPSTASH.get("__mall_health__")
             print("Upstash connection OK", flush=True)
+            return
         except Exception as e:
-            print(f"WARNING: Upstash unreachable ({e}); "
-                  "falling back to in-memory storage", flush=True)
-            SERVICE.storage = MemoryStorage()
+            print(f"Upstash check attempt {attempt + 1} failed: {e}",
+                  flush=True)
+            time.sleep(2)
+    print("WARNING: Upstash unreachable; falling back to in-memory storage "
+          "(will keep retrying every 60s)", flush=True)
+    SERVICE.storage = MemoryStorage()
+
+    def _recover():
+        while SERVICE.storage is not _UPSTASH:
+            time.sleep(60)
+            try:
+                _UPSTASH.get("__mall_health__")
+            except Exception:
+                continue
+            SERVICE.storage = _UPSTASH
+            print("Upstash connection recovered; now persistent", flush=True)
+
+    import threading
+    threading.Thread(target=_recover, daemon=True).start()
 
 
 _check_storage()
