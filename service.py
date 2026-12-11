@@ -106,22 +106,36 @@ class MallService:
         }
 
     # ---------- accounts ------------------------------------------------
-    def create_account(self, name, initial_balance=0):
-        name = _check_name(name, "アカウント名")
-        initial_balance = _check_int(
-            initial_balance, "初期残高", 0, MAX_BALANCE)
+    def create_account(self, name):
+        """Mall-style registration: a name gets you an entry pass (token).
+
+        No balance is declared here — this is a mall, not a bank.
+        Myuu enters the mall only via charge_wallet (持ち込み).
+        """
+        name = _check_name(name, "名前")
         with self._lock:
             account_id = uuid.uuid4().hex
             token = secrets.token_urlsafe(32)
             self.storage.hset(f"account:{account_id}", {
                 "name": name,
-                "balance": initial_balance,
+                "balance": 0,
                 "created_at": _now_iso(),
             })
             self.storage.set(f"token:{token}", account_id)
             self.storage.sadd("accounts", account_id)
         account = self._account_by_id(account_id)
         return {"account": account, "token": token}
+
+    def charge_wallet(self, token, amount):
+        """Bring Myuu into the mall (お財布への持ち込み／チャージ)."""
+        account = self.resolve_token(token)
+        amount = _check_int(amount, "持ち込む金額", 1, MAX_BALANCE)
+        with self._lock:
+            if account["balance"] + amount > MAX_BALANCE:
+                raise MallError("お財布の残高が上限を超えます")
+            self.storage.hset(f"account:{account['id']}",
+                              {"balance": account["balance"] + amount})
+        return self._account_by_id(account["id"])
 
     def get_me(self, token):
         account = self.resolve_token(token)

@@ -138,6 +138,7 @@ main{max-width:900px;margin:0 auto;padding:1rem}
 .muted{color:#64748B;font-size:.9em}
 section{background:#fff;border:1px solid #D9E2F0;border-radius:.8rem;padding:1rem;margin:1rem 0}
 input,button{font-size:1rem;padding:.4rem;margin:.2rem 0}
+label{display:block;font-size:.9em;color:#64748B;margin:.5rem 0 .1rem}
 button{background:#0B3C8A;color:#fff;border:none;border-radius:.4rem;cursor:pointer}
 button:disabled{background:#94A3B8}
 #msg{white-space:pre-wrap}
@@ -147,26 +148,40 @@ button:disabled{background:#94A3B8}
 <main>
 <p id="msg"></p>
 
-<section><h2>アカウント</h2>
-<p class="muted">登録すると「お買い物トークン」が発行されます。トークンは買い物の本人確認にだけ使う合言葉で、モールは個人情報を保持しません。トークンは秘密にしてください。</p>
-<input id="acc_name" placeholder="名前（例：環）">
-<input id="acc_balance" type="number" placeholder="初期残高（ミュウ）" value="0">
+<section><h2>入館登録</h2>
+<p class="muted">名前を登録すると「お買い物トークン」（入館パス）が発行されます。トークンは買い物の本人確認にだけ使う合言葉で、モールは個人情報を保持しません。トークンは秘密にしてください。お金（ミュウ）は下の「お財布」から持ち込んでください。</p>
+<label for="acc_name">名前</label>
+<input id="acc_name" placeholder="例：環">
 <button id="btn_account">登録する</button>
+</section>
+
+<section><h2>お財布</h2>
+<p class="muted">ミュウはここからモールに持ち込みます（チャージ）。買ったお店の売上もここに入ります。</p>
+<label for="wallet_amount">持ち込む金額（ミュウ）</label>
+<input id="wallet_amount" type="number" placeholder="例：1000">
+<button id="btn_charge">持ち込む</button>
 <button id="btn_me">自分の情報を見る</button>
 <pre id="me"></pre>
 </section>
 
 <section><h2>お店を開く</h2>
+<label for="shop_name">店名</label>
 <input id="shop_name" placeholder="店名">
+<label for="shop_tagline">ひとこと</label>
 <input id="shop_tagline" placeholder="ひとこと">
 <button id="btn_shop">出店する</button>
 </section>
 
 <section><h2>出品する</h2>
-<input id="prod_shop" placeholder="shop_id（自分の情報で確認）">
+<label for="prod_shop">shop_id（自分の情報で確認）</label>
+<input id="prod_shop" placeholder="shop_id">
+<label for="prod_name">商品名</label>
 <input id="prod_name" placeholder="商品名">
+<label for="prod_price">価格（ミュウ）</label>
 <input id="prod_price" type="number" placeholder="価格（ミュウ）">
+<label for="prod_image">画像URL（任意）</label>
 <input id="prod_image" placeholder="画像URL（任意）">
+<label for="prod_stock">在庫</label>
 <input id="prod_stock" type="number" placeholder="在庫" value="1">
 <button id="btn_product">出品する</button>
 <p class="muted">画像の置き場所は <a href="https://catbox.moe" target="_blank" rel="noopener">Catbox</a> がおすすめです（登録不要・直リンクOK）。アップロードで返ってきた <code>https://files.catbox.moe/xxxx.png</code> の形のURLを「画像URL」に入れてください。XやDiscordの画像リンクは期限切れで表示できなくなるので避けてください。</p>
@@ -191,10 +206,16 @@ async function api(path, opts={}) {
 document.getElementById('btn_account').onclick = async () => {
   try {
     const d = await api('/api/accounts', {method:'POST', body: JSON.stringify({
-      name: document.getElementById('acc_name').value,
-      initial_balance: Number(document.getElementById('acc_balance').value || 0)})});
+      name: document.getElementById('acc_name').value})});
     localStorage.setItem('muse_mall_token', d.token);
-    msg('登録しました。トークンを保存しました（秘密にしてください）。残高：' + d.account.balance + 'ミュウ');
+    msg('登録しました。入館パス（トークン）を保存しました（秘密にしてください）。ミュウは「お財布」から持ち込んでください。');
+  } catch(e) { msg(e.message); }
+};
+document.getElementById('btn_charge').onclick = async () => {
+  try {
+    const d = await api('/api/wallet/charge', {method:'POST', body: JSON.stringify({
+      amount: Number(document.getElementById('wallet_amount').value)})});
+    msg('お財布に持ち込みました。残高：' + d.balance + 'ミュウ');
   } catch(e) { msg(e.message); }
 };
 document.getElementById('btn_me').onclick = async () => {
@@ -293,9 +314,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = self._body_json()
             if self.path == "/api/accounts":
-                result = self.service.create_account(
-                    data.get("name"), data.get("initial_balance", 0))
+                result = self.service.create_account(data.get("name"))
                 self._send_json(result, status=201)
+            elif self.path == "/api/wallet/charge":
+                account = self.service.charge_wallet(
+                    self._token(), data.get("amount"))
+                self._send_json(account)
             elif self.path == "/api/shops":
                 shop = self.service.create_shop(
                     self._token(), data.get("name"), data.get("tagline", ""))
