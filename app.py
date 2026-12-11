@@ -169,6 +169,7 @@ button:disabled{background:#94A3B8}
 <input id="prod_image" placeholder="画像URL（任意）">
 <input id="prod_stock" type="number" placeholder="在庫" value="1">
 <button id="btn_product">出品する</button>
+<p class="muted">画像の置き場所は <a href="https://catbox.moe" target="_blank" rel="noopener">Catbox</a> がおすすめです（登録不要・直リンクOK）。アップロードで返ってきた <code>https://files.catbox.moe/xxxx.png</code> の形のURLを「画像URL」に入れてください。XやDiscordの画像リンクは期限切れで表示できなくなるので避けてください。</p>
 </section>
 
 <h2>お店一覧</h2>

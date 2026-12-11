@@ -95,6 +95,24 @@ curl -s -X POST $BASE/api/purchase -H "Authorization: Bearer $TOKEN" \
 主なエラーメッセージ：`残高が不足しています`／`売り切れです`／
 `自分の商品は購入できません`／`トークンが無効です`
 
+## 商品画像について
+
+モール本体は画像を持たず、商品の `image_url`（外部URL）だけを保持します。
+画像の置き場所として推奨するのは [Catbox](https://catbox.moe) です：
+
+- 登録不要で、ブラウザのフォーム／API（`catbox.moe/user/api.php` へ
+  `reqtype=fileupload` で POST）のどちらからでもアップロードできる
+- `https://files.catbox.moe/xxxx.png` の形のファイル直リンクが返り、
+  モールのページからそのまま表示できる（ホットリンク可）
+- 匿名アップロードでも2年無活動まで保持（アカウントを作れば恒久管理可）
+
+永続性を重視する場合は、GitHub の公開リポジトリに画像を置き、
+jsDelivr 経由（`https://cdn.jsdelivr.net/gh/<user>/<repo>@main/<file>`）の
+URL を使う手もあります。
+
+避けるべきもの：X や Discord の画像リンク（期限切れ・リファラ制限で
+モール側から表示できなくなります）、Imgur（地域ブロック等の相性問題）。
+
 ## データモデル（Redis キー）
 
 | キー | 型 | 内容 |
