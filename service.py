@@ -1,0 +1,257 @@
+"""Business logic for Muse Mall (HTTP-independent).
+
+Rules of the mall:
+- Currency is the fictional ミュウ (Myuu). Actual money never moves.
+- The mall stores NO personal information. An account is just a name
+  plus a balance; access is by bearer shopping token (token reference
+  only, the user's stated design principle).
+- On purchase, Myuu CIRCULATES: buyer -= price, seller += price.
+  It is not destroyed.
+"""
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+import uuid
+from datetime import datetime, timezone
+
+MAX_BALANCE = 999_999_999
+
+
+class MallError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _check_int(value, label, minimum, maximum=None):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise MallError(f"{label}は整数で入力してください")
+    if value < minimum:
+        raise MallError(f"{label}は{minimum}以上で入力してください")
+    if maximum is not None and value > maximum:
+        raise MallError(f"{label}は{maximum}以下で入力してください")
+    return value
+
+
+def _check_name(value, label, max_len=50):
+    if not isinstance(value, str) or not value.strip():
+        raise MallError(f"{label}を入力してください")
+    value = value.strip()
+    if len(value) > max_len:
+        raise MallError(f"{label}は{max_len}文字以内で入力してください")
+    return value
+
+
+class MallService:
+    def __init__(self, storage):
+        self.storage = storage
+        # MVP atomicity: one process-level lock serialises mutations.
+        # (With multiple app instances this is not sufficient — see README.)
+        self._lock = threading.Lock()
+
+    # ---------- helpers -------------------------------------------------
+    def _account_by_id(self, account_id):
+        h = self.storage.hgetall(f"account:{account_id}")
+        if not h:
+            return None
+        return {
+            "id": account_id,
+            "name": h["name"],
+            "balance": int(h["balance"]),
+            "created_at": h.get("created_at", ""),
+        }
+
+    def resolve_token(self, token):
+        if not token:
+            raise MallError("トークンがありません", status=401)
+        account_id = self.storage.get(f"token:{token}")
+        account = self._account_by_id(account_id) if account_id else None
+        if account is None:
+            raise MallError("トークンが無効です", status=401)
+        return account
+
+    def _shop_by_id(self, shop_id):
+        h = self.storage.hgetall(f"shop:{shop_id}")
+        if not h:
+            return None
+        return {
+            "id": shop_id,
+            "owner_id": h["owner_id"],
+            "owner_name": h.get("owner_name", ""),
+            "name": h["name"],
+            "tagline": h.get("tagline", ""),
+            "created_at": h.get("created_at", ""),
+        }
+
+    def _product_by_id(self, product_id):
+        h = self.storage.hgetall(f"product:{product_id}")
+        if not h:
+            return None
+        return {
+            "id": product_id,
+            "shop_id": h["shop_id"],
+            "name": h["name"],
+            "price": int(h["price"]),
+            "image_url": h.get("image_url", ""),
+            "stock": int(h["stock"]),
+            "seq": int(h.get("seq", "0")),
+            "created_at": h.get("created_at", ""),
+        }
+
+    # ---------- accounts ------------------------------------------------
+    def create_account(self, name, initial_balance=0):
+        name = _check_name(name, "アカウント名")
+        initial_balance = _check_int(
+            initial_balance, "初期残高", 0, MAX_BALANCE)
+        with self._lock:
+            account_id = uuid.uuid4().hex
+            token = secrets.token_urlsafe(32)
+            self.storage.hset(f"account:{account_id}", {
+                "name": name,
+                "balance": initial_balance,
+                "created_at": _now_iso(),
+            })
+            self.storage.set(f"token:{token}", account_id)
+            self.storage.sadd("accounts", account_id)
+        account = self._account_by_id(account_id)
+        return {"account": account, "token": token}
+
+    def get_me(self, token):
+        account = self.resolve_token(token)
+        warehouse = [
+            json.loads(x)
+            for x in self.storage.lrange(f"warehouse:{account['id']}")
+        ]
+        shops = [
+            s for s in self.list_shops()
+            if s["owner_id"] == account["id"]
+        ]
+        return {"account": account, "warehouse": warehouse, "shops": shops}
+
+    # ---------- shops ---------------------------------------------------
+    def create_shop(self, token, name, tagline=""):
+        account = self.resolve_token(token)
+        name = _check_name(name, "店名")
+        tagline = (tagline or "").strip()[:100]
+        with self._lock:
+            shop_id = uuid.uuid4().hex
+            self.storage.hset(f"shop:{shop_id}", {
+                "owner_id": account["id"],
+                "owner_name": account["name"],
+                "name": name,
+                "tagline": tagline,
+                "created_at": _now_iso(),
+            })
+            self.storage.sadd("shops", shop_id)
+        return self._shop_by_id(shop_id)
+
+    def list_shops(self):
+        shops = []
+        for shop_id in self.storage.smembers("shops"):
+            shop = self._shop_by_id(shop_id)
+            if shop:
+                shops.append(shop)
+        shops.sort(key=lambda s: s["created_at"])
+        return shops
+
+    # ---------- products --------------------------------------------------
+    def create_product(self, token, shop_id, name, price,
+                       image_url="", stock=0):
+        account = self.resolve_token(token)
+        shop = self._shop_by_id(shop_id or "")
+        if shop is None:
+            raise MallError("お店が見つかりません", status=404)
+        if shop["owner_id"] != account["id"]:
+            raise MallError("自分の店にだけ出品できます", status=403)
+        name = _check_name(name, "商品名")
+        price = _check_int(price, "価格", 1, MAX_BALANCE)
+        stock = _check_int(stock, "在庫", 0, MAX_BALANCE)
+        image_url = (image_url or "").strip()[:2000]
+        with self._lock:
+            product_id = uuid.uuid4().hex
+            seq = self.storage.incr("seq:product")
+            self.storage.hset(f"product:{product_id}", {
+                "shop_id": shop_id,
+                "name": name,
+                "price": price,
+                "image_url": image_url,
+                "stock": stock,
+                "seq": seq,
+                "created_at": _now_iso(),
+            })
+            self.storage.sadd("products", product_id)
+        return self._product_by_id(product_id)
+
+    def list_products(self):
+        products = []
+        for product_id in self.storage.smembers("products"):
+            p = self._product_by_id(product_id)
+            if p:
+                shop = self._shop_by_id(p["shop_id"])
+                p["shop_name"] = shop["name"] if shop else ""
+                products.append(p)
+        products.sort(key=lambda p: p["seq"], reverse=True)  # newest first
+        return products
+
+    def list_state(self):
+        return {"shops": self.list_shops(),
+                "products": self.list_products()}
+
+    # ---------- purchase --------------------------------------------------
+    def purchase(self, token, product_id):
+        buyer = self.resolve_token(token)
+        with self._lock:
+            product = self._product_by_id(product_id or "")
+            if product is None:
+                raise MallError("商品が見つかりません", status=404)
+            shop = self._shop_by_id(product["shop_id"])
+            seller = self._account_by_id(shop["owner_id"])
+            if seller["id"] == buyer["id"]:
+                raise MallError("自分の商品は購入できません")
+            if product["stock"] <= 0:
+                raise MallError("売り切れです")
+            if buyer["balance"] < product["price"]:
+                raise MallError("残高が不足しています")
+            if seller["balance"] + product["price"] > MAX_BALANCE:
+                raise MallError("売り手の残高が上限を超えます")
+
+            price = product["price"]
+            # Myuu circulates: buyer -> seller. Stock and warehouse move too.
+            self.storage.hset(f"account:{buyer['id']}",
+                              {"balance": buyer["balance"] - price})
+            self.storage.hset(f"account:{seller['id']}",
+                              {"balance": seller["balance"] + price})
+            self.storage.hset(f"product:{product_id}",
+                              {"stock": product["stock"] - 1})
+            item = {
+                "product_id": product_id,
+                "name": product["name"],
+                "price": price,
+                "image_url": product["image_url"],
+                "shop_id": shop["id"],
+                "shop_name": shop["name"],
+                "seller_name": seller["name"],
+                "purchased_at": _now_iso(),
+            }
+            self.storage.rpush(f"warehouse:{buyer['id']}",
+                               json.dumps(item, ensure_ascii=False))
+            order = dict(item)
+            order.update({
+                "order_id": uuid.uuid4().hex,
+                "buyer_id": buyer["id"],
+                "buyer_name": buyer["name"],
+                "seller_id": seller["id"],
+            })
+            self.storage.rpush("orders", json.dumps(order, ensure_ascii=False))
+            return {
+                "order": order,
+                "buyer_balance": buyer["balance"] - price,
+                "seller_balance": seller["balance"] + price,
+            }

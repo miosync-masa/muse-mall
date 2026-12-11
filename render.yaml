@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: muse-mall
+    runtime: python
+    plan: free
+    buildCommand: "echo 'no build step (Python standard library only)'"
+    startCommand: python app.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.4
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false

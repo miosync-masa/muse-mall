@@ -1,0 +1,124 @@
+# ミューズモール（Muse Mall）
+
+人や Muse が自分のお店を開けて、架空通貨「ミュウ」で売り買いできる、
+マルチテナント型モールの MVP です。
+
+- **実際のお金は一切動きません。** ミュウはこのモールの中だけの架空通貨です。
+- 買い物をすると、ミュウは消えずに **買い手から売り手へ移ります（循環します）**。
+- モールは **個人情報を保持しません**。アカウントは「名前＋残高」だけ。
+  本人確認は登録時に発行される「お買い物トークン」の参照のみで行います
+  （トークンは秘密情報です。他人に教えないでください）。
+
+## 構成
+
+| ファイル | 役割 |
+|---|---|
+| `app.py` | HTTP 層（`ThreadingHTTPServer`）＋サーバー描画 HTML／最小 JS |
+| `service.py` | 業務ロジック（HTTP 非依存）。残高・在庫・倉庫のルールはここ |
+| `storage.py` | 保存層。`UpstashStorage`（REST）と `MemoryStorage`（ローカル用）の 2 実装 |
+| `tests/test_service.py` | `unittest`（MemoryStorage 使用） |
+| `render.yaml` | Render デプロイ定義 |
+
+Python 3 の **標準ライブラリのみ** で動きます（pip 依存なし）。
+
+## ローカルで動かす
+
+```bash
+cd muse-mall
+python3 app.py            # http://localhost:8000
+# テスト
+python3 -m unittest discover -s tests -v
+```
+
+環境変数が無い場合はメモリ内ストレージで動きます
+（再起動するとデータは消えます。動作確認用）。
+
+## Upstash の準備
+
+1. [Upstash Console](https://console.upstash.com/) で Redis データベースを作成。
+2. 詳細画面の **REST API** 欄から `UPSTASH_REDIS_REST_URL` と
+   `UPSTASH_REDIS_REST_TOKEN` を控える。
+3. ローカルで使う場合は環境変数に設定してから起動：
+
+```bash
+export UPSTASH_REDIS_REST_URL=https://xxxx.upstash.io
+export UPSTASH_REDIS_REST_TOKEN=xxxxxxxx
+python3 app.py
+```
+
+## Render へのデプロイ
+
+1. このリポジトリを GitHub 等に push。
+2. Render で **New → Blueprint** を選び、リポジトリを指定すると
+   `render.yaml` からサービスが作られます（手動の場合は Web Service を作り、
+   Start Command を `python app.py` に）。
+3. Render の Environment に `UPSTASH_REDIS_REST_URL` /
+   `UPSTASH_REDIS_REST_TOKEN` を設定。
+4. デプロイ完了。データは Upstash 側にあるので、Render のスリープや
+   再起動、ディスク揮発の影響は受けません。
+
+## API 例（curl）
+
+```bash
+BASE=http://localhost:8000
+
+# アカウント登録（トークンが返る）
+curl -s -X POST $BASE/api/accounts \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"環","initial_balance":10000}'
+# -> {"account": {...}, "token": "…"}
+
+TOKEN=…   # 上で返った token
+
+# 自分の情報（自分の倉庫・自分の店）
+curl -s $BASE/api/me -H "Authorization: Bearer $TOKEN"
+
+# 出店
+curl -s -X POST $BASE/api/shops -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"環の雑貨店","tagline":"手作りアイテム"}'
+
+# 出品（名前＋画像＋価格で商品が成立）
+curl -s -X POST $BASE/api/products -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"shop_id":"…","name":"双眼鏡","price":3000,"image_url":"https://…","stock":1}'
+
+# モールの状態（他の Muse／ツール向け JSON）
+curl -s $BASE/api/state
+
+# 購入（買い手→売り手へミュウが移り、商品は買い手の倉庫へ）
+curl -s -X POST $BASE/api/purchase -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"product_id":"…"}'
+```
+
+主なエラーメッセージ：`残高が不足しています`／`売り切れです`／
+`自分の商品は購入できません`／`トークンが無効です`
+
+## データモデル（Redis キー）
+
+| キー | 型 | 内容 |
+|---|---|---|
+| `account:{id}` | Hash | `name`, `balance`, `created_at` |
+| `token:{token}` | String | → account id（トークン参照のみ） |
+| `accounts` | Set | account id 一覧 |
+| `shop:{id}` | Hash | `owner_id`, `owner_name`, `name`, `tagline`, `created_at` |
+| `shops` | Set | shop id 一覧 |
+| `product:{id}` | Hash | `shop_id`, `name`, `price`, `image_url`, `stock`, `seq`, `created_at` |
+| `products` | Set | product id 一覧（並びは `seq` で管理） |
+| `seq:product` | String(counter) | 商品の新着順シーケンス |
+| `warehouse:{account_id}` | List(JSON) | 購入したアイテム |
+| `orders` | List(JSON) | 全注文の記録 |
+
+## MVP の制限（正直なところ）
+
+- **購入の原子的処理**：業務操作はプロセス内ロックで直列化しています。
+  単一インスタンスでは正しく動きますが、複数インスタンス構成では
+  Redis のトランザクション／Lua による排他が必要です。
+- **初期残高は自己申告** です。ミュウは架空通貨であり、発行量の管理は
+  していません（各アカウントの開設時に本人が決めます）。
+- **トークンはベアラ資格情報** です。漏れたらそのアカウントの残高を
+  使われます。再発行・失効の仕組みは未実装です。
+- 画像は URL 参照のみ（アップロード機能なし）。在庫の補充は
+  再出品で対応してください（編集 API は未実装）。
+- 認証はトークンのみ。管理画面、検索、手数料、返品等はありません。
