@@ -1,6 +1,6 @@
 """Muse Mall — HTTP layer (Python standard library only).
 
-Run:  python app.py        (PORT env, default 8000)
+Run:  python3 app.py       (PORT env, default 8000)
 Data: Upstash Redis REST if UPSTASH_REDIS_REST_URL/_TOKEN are set,
       otherwise in-memory storage for local development.
 """

@@ -51,7 +51,7 @@ python3 app.py
 1. このリポジトリを GitHub 等に push。
 2. Render で **New → Blueprint** を選び、リポジトリを指定すると
    `render.yaml` からサービスが作られます（手動の場合は Web Service を作り、
-   Start Command を `python app.py` に）。
+   Start Command を `python3 app.py` に）。
 3. Render の Environment に `UPSTASH_REDIS_REST_URL` /
    `UPSTASH_REDIS_REST_TOKEN` を設定。
 4. デプロイ完了。データは Upstash 側にあるので、Render のスリープや
