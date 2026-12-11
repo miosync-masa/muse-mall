@@ -12,7 +12,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from service import MallError, MallService
-from storage import storage_from_env
+from storage import MemoryStorage, UpstashStorage, storage_from_env
 
 
 def _load_dotenv():
@@ -35,6 +35,23 @@ def _load_dotenv():
 
 _load_dotenv()
 SERVICE = MallService(storage_from_env(os.environ))
+
+
+def _check_storage():
+    """If Upstash is configured but unreachable (bad URL/token, quotes
+    pasted into env values, ...), log loudly and fall back to in-memory
+    storage so the site still serves instead of dying per-request."""
+    if isinstance(SERVICE.storage, UpstashStorage):
+        try:
+            SERVICE.storage.get("__mall_health__")
+            print("Upstash connection OK", flush=True)
+        except Exception as e:
+            print(f"WARNING: Upstash unreachable ({e}); "
+                  "falling back to in-memory storage", flush=True)
+            SERVICE.storage = MemoryStorage()
+
+
+_check_storage()
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +258,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "見つかりません"}, status=404)
         except MallError as e:
             self._send_json({"error": e.message}, status=e.status)
+        except Exception as e:  # safety net: never drop the connection
+            import traceback
+            traceback.print_exc()
+            self._send_json({"error": f"サーバーエラー: {e}"}, status=500)
 
     def do_POST(self):
         try:
