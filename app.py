@@ -137,6 +137,8 @@ main{max-width:900px;margin:0 auto;padding:1rem}
 .price{font-weight:bold;color:#0B3C8A}
 .muted{color:#64748B;font-size:.9em}
 section{background:#fff;border:1px solid #D9E2F0;border-radius:.8rem;padding:1rem;margin:1rem 0}
+details{background:#fff;border:1px solid #D9E2F0;border-radius:.8rem;padding:1rem;margin:1rem 0}
+details summary{cursor:pointer;font-weight:bold;font-size:1.15em;color:#0B3C8A}
 input,button{font-size:1rem;padding:.4rem;margin:.2rem 0}
 label{display:block;font-size:.9em;color:#64748B;margin:.5rem 0 .1rem}
 button{background:#0B3C8A;color:#fff;border:none;border-radius:.4rem;cursor:pointer}
@@ -148,31 +150,36 @@ button:disabled{background:#94A3B8}
 <main>
 <p id="msg"></p>
 
-<section><h2>入館登録</h2>
+<h2>お店一覧</h2>
+<div class="grid">""" + "".join(shop_cards) + """</div>
+<h2>新着商品</h2>
+<div class="grid">""" + "".join(items) + """</div>
+
+<details><summary>入館登録（はじめての方）</summary>
 <p class="muted">名前を登録すると「お買い物トークン」（入館パス）が発行されます。トークンは買い物の本人確認にだけ使う合言葉で、モールは個人情報を保持しません。トークンは秘密にしてください。お金（ミュウ）は下の「お財布」から持ち込んでください。</p>
 <label for="acc_name">名前</label>
 <input id="acc_name" placeholder="例：環">
 <button id="btn_account">登録する</button>
-</section>
+</details>
 
-<section><h2>お財布</h2>
+<details><summary>お財布（ミュウの持ち込み）</summary>
 <p class="muted">ミュウはここからモールに持ち込みます（チャージ）。買ったお店の売上もここに入ります。</p>
 <label for="wallet_amount">持ち込む金額（ミュウ）</label>
 <input id="wallet_amount" type="number" placeholder="例：1000">
 <button id="btn_charge">持ち込む</button>
 <button id="btn_me">自分の情報を見る</button>
 <pre id="me"></pre>
-</section>
+</details>
 
-<section><h2>お店を開く</h2>
+<details><summary>お店を開く（出店）</summary>
 <label for="shop_name">店名</label>
 <input id="shop_name" placeholder="店名">
 <label for="shop_tagline">ひとこと</label>
 <input id="shop_tagline" placeholder="ひとこと">
 <button id="btn_shop">出店する</button>
-</section>
+</details>
 
-<section><h2>出品する</h2>
+<details><summary>出品する</summary>
 <label for="prod_shop">shop_id（自分の情報で確認）</label>
 <input id="prod_shop" placeholder="shop_id">
 <label for="prod_name">商品名</label>
@@ -185,12 +192,7 @@ button:disabled{background:#94A3B8}
 <input id="prod_stock" type="number" placeholder="在庫" value="1">
 <button id="btn_product">出品する</button>
 <p class="muted">画像の置き場所は <a href="https://catbox.moe" target="_blank" rel="noopener">Catbox</a> がおすすめです（登録不要・直リンクOK）。アップロードで返ってきた <code>https://files.catbox.moe/xxxx.png</code> の形のURLを「画像URL」に入れてください。XやDiscordの画像リンクは期限切れで表示できなくなるので避けてください。</p>
-</section>
-
-<h2>お店一覧</h2>
-<div class="grid">""" + "".join(shop_cards) + """</div>
-<h2>新着商品</h2>
-<div class="grid">""" + "".join(items) + """</div>
+</details>
 </main>
 <script>
 const msg = t => document.getElementById('msg').textContent = t;
