@@ -101,6 +101,7 @@ class MallService:
             "price": int(h["price"]),
             "image_url": h.get("image_url", ""),
             "stock": int(h["stock"]),
+            "suspended": h.get("suspended", "0") == "1",
             "seq": int(h.get("seq", "0")),
             "created_at": h.get("created_at", ""),
         }
@@ -203,6 +204,71 @@ class MallService:
             self.storage.sadd("products", product_id)
         return self._product_by_id(product_id)
 
+    # ---------- product administration (店主管理) -------------------------
+    def list_my_products(self, token):
+        """Products in shops owned by the token's account (admin view)."""
+        account = self.resolve_token(token)
+        my_shop_ids = {
+            s["id"] for s in self.list_shops()
+            if s["owner_id"] == account["id"]
+        }
+        return [p for p in self.list_products()
+                if p["shop_id"] in my_shop_ids]
+
+    def update_product(self, token, product_id, price=None, stock=None,
+                       stock_delta=None, suspended=None):
+        """Edit one of your own products: price, stock, sale suspension.
+
+        Ownership is verified through token -> account -> shop.owner_id,
+        exactly like create_product: nobody can touch another shop's
+        goods. ``stock`` sets an absolute value; ``stock_delta`` adjusts
+        by a signed amount (the two are mutually exclusive).
+        ``suspended`` stops/resumes sales without losing the stock
+        count (a stock of 0 already renders and behaves as sold out,
+        so suspension is the reversible "stop selling for now" switch).
+        """
+        account = self.resolve_token(token)
+        if stock is not None and stock_delta is not None:
+            raise MallError("在庫は「直接指定」と「増減」の両方では指定できません")
+        if price is None and stock is None and stock_delta is None \
+                and suspended is None:
+            raise MallError("変更する項目がありません")
+        if price is not None:
+            price = _check_int(price, "価格", 1, MAX_BALANCE)
+        if stock is not None:
+            stock = _check_int(stock, "在庫", 0, MAX_BALANCE)
+        if stock_delta is not None and (
+                isinstance(stock_delta, bool)
+                or not isinstance(stock_delta, int)):
+            raise MallError("在庫の増減は整数で入力してください")
+        if suspended is not None and not isinstance(suspended, bool):
+            raise MallError("販売停止の指定が正しくありません")
+        with self._lock:
+            product = self._product_by_id(product_id or "")
+            if product is None:
+                raise MallError("商品が見つかりません", status=404)
+            shop = self._shop_by_id(product["shop_id"])
+            if shop is None or shop["owner_id"] != account["id"]:
+                raise MallError("自分の店の商品だけ変更できます", status=403)
+            updates = {}
+            if price is not None:
+                updates["price"] = price
+            if stock is not None:
+                updates["stock"] = stock
+            if stock_delta is not None:
+                new_stock = product["stock"] + stock_delta
+                if new_stock < 0:
+                    raise MallError("在庫は0未満にできません")
+                if new_stock > MAX_BALANCE:
+                    raise MallError(f"在庫は{MAX_BALANCE}以下で入力してください")
+                updates["stock"] = new_stock
+            if suspended is not None:
+                updates["suspended"] = "1" if suspended else "0"
+            self.storage.hset(f"product:{product['id']}", updates)
+            updated = self._product_by_id(product["id"])
+        updated["shop_name"] = shop["name"]
+        return updated
+
     def list_products(self):
         products = []
         for product_id in self.storage.smembers("products"):
@@ -229,6 +295,8 @@ class MallService:
             seller = self._account_by_id(shop["owner_id"])
             if seller["id"] == buyer["id"]:
                 raise MallError("自分の商品は購入できません")
+            if product["suspended"]:
+                raise MallError("この商品は現在販売を停止しています")
             if product["stock"] <= 0:
                 raise MallError("売り切れです")
             if buyer["balance"] < product["price"]:

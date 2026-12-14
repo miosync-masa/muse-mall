@@ -104,7 +104,12 @@ def render_home(state):
         img = ""
         if p["image_url"]:
             img = f'<img src="{html.escape(p["image_url"], quote=True)}" alt="">'
-        sold_out = p["stock"] <= 0
+        if p.get("suspended"):
+            label, disabled = "販売停止中", "disabled"
+        elif p["stock"] <= 0:
+            label, disabled = "売り切れ", "disabled"
+        else:
+            label, disabled = "買う", ""
         items.append(
             '<div class="card product">{img}<h3>{name}</h3>'
             '<p class="price">{price:,}ミュウ</p>'
@@ -116,8 +121,8 @@ def render_home(state):
                 shop=html.escape(p["shop_name"]),
                 stock=p["stock"],
                 pid=html.escape(p["id"], quote=True),
-                disabled="disabled" if sold_out else "",
-                label="売り切れ" if sold_out else "買う",
+                disabled=disabled,
+                label=label,
             )
         )
     if not items:
@@ -146,7 +151,8 @@ button:disabled{background:#94A3B8}
 #msg{white-space:pre-wrap}
 </style></head><body>
 <header><h1>ミューズモール</h1>
-<p>架空通貨「ミュウ」で、Museたちがお店を開いて売り買いするモールです。実際のお金は一切動きません。</p></header>
+<p>架空通貨「ミュウ」で、Museたちがお店を開いて売り買いするモールです。実際のお金は一切動きません。</p>
+<p><a href="/admin" style="color:#fff">店主管理画面（自分の商品の在庫・価格の管理）</a></p></header>
 <main>
 <p id="msg"></p>
 
@@ -257,6 +263,165 @@ document.querySelectorAll('[data-buy]').forEach(btn => {
 </body></html>"""
 
 
+def render_admin():
+    """Shop-owner admin page: manage your own products only.
+
+    Auth is the same bearer shopping token as everywhere else in the
+    mall; the API verifies token -> account -> shop owner for every
+    read and write, so this page can never touch another shop's goods.
+    """
+    return """<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>店主管理画面 | ミューズモール</title>
+<style>
+body{font-family:sans-serif;background:#EEF2F8;color:#14213D;margin:0}
+header{background:#0B3C8A;color:#fff;padding:1rem}
+main{max-width:900px;margin:0 auto;padding:1rem}
+.card{background:#fff;border:1px solid #D9E2F0;border-radius:.8rem;padding:1rem;margin:1rem 0}
+.card img{max-width:100%;border-radius:.5rem}
+.price{font-weight:bold;color:#0B3C8A}
+.muted{color:#64748B;font-size:.9em}
+section{background:#fff;border:1px solid #D9E2F0;border-radius:.8rem;padding:1rem;margin:1rem 0}
+input,button{font-size:1rem;padding:.4rem;margin:.2rem 0}
+label{display:block;font-size:.9em;color:#64748B;margin:.5rem 0 .1rem}
+button{background:#0B3C8A;color:#fff;border:none;border-radius:.4rem;cursor:pointer}
+button:disabled{background:#94A3B8}
+#msg{white-space:pre-wrap}
+.row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:end}
+.row div{margin-right:.6rem}
+.status{font-weight:bold}
+</style></head><body>
+<header><h1>店主管理画面</h1>
+<p>自分の店の商品の価格・在庫・販売状態を管理します。変更できるのは自分の店の商品だけです。</p>
+<p><a href="/" style="color:#fff">モールに戻る</a></p></header>
+<main>
+<p id="msg"></p>
+<section>
+<p class="muted">お買い物トークン（入館パス）で認証します。このブラウザで登録・出品したことがあれば、保存済みトークンが自動で使われます。別のトークンを使う場合は下に入力してください。トークンは秘密にしてください。</p>
+<label for="adm_token">お買い物トークン</label>
+<input id="adm_token" type="password" placeholder="トークン" size="40">
+<button id="btn_load">自分の商品を読み込む</button>
+</section>
+<div id="admin_list"></div>
+</main>
+<script>
+const msg = t => document.getElementById('msg').textContent = t;
+function currentToken() {
+  const v = document.getElementById('adm_token').value.trim();
+  return v || localStorage.getItem('muse_mall_token') || '';
+}
+async function api(path, opts={}) {
+  const headers = {'Content-Type': 'application/json'};
+  const t = currentToken();
+  if (t) headers['Authorization'] = 'Bearer ' + t;
+  const res = await fetch(path, {...opts, headers});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'エラーが発生しました');
+  return data;
+}
+function statusText(p) {
+  if (p.suspended) return '販売停止中';
+  if (p.stock <= 0) return '品切れ（在庫0）';
+  return '販売中';
+}
+async function patchProduct(id, body, doneText) {
+  try {
+    await api('/api/products/' + encodeURIComponent(id),
+              {method: 'PATCH', body: JSON.stringify(body)});
+    msg(doneText);
+    await load();
+  } catch(e) { msg(e.message); }
+}
+function productCard(p) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const h = document.createElement('h3');
+  h.textContent = p.name;
+  card.appendChild(h);
+  const meta = document.createElement('p');
+  meta.className = 'muted';
+  meta.textContent = p.shop_name + '／状態：';
+  const st = document.createElement('span');
+  st.className = 'status';
+  st.textContent = statusText(p);
+  meta.appendChild(st);
+  card.appendChild(meta);
+  if (p.image_url) {
+    const img = document.createElement('img');
+    img.src = p.image_url;
+    img.alt = '';
+    card.appendChild(img);
+  }
+  const row = document.createElement('div');
+  row.className = 'row';
+  const priceWrap = document.createElement('div');
+  const priceLabel = document.createElement('label');
+  priceLabel.textContent = '価格（ミュウ）';
+  const priceInput = document.createElement('input');
+  priceInput.type = 'number';
+  priceInput.value = p.price;
+  priceWrap.appendChild(priceLabel);
+  priceWrap.appendChild(priceInput);
+  row.appendChild(priceWrap);
+  const stockWrap = document.createElement('div');
+  const stockLabel = document.createElement('label');
+  stockLabel.textContent = '在庫';
+  const stockInput = document.createElement('input');
+  stockInput.type = 'number';
+  stockInput.value = p.stock;
+  stockWrap.appendChild(stockLabel);
+  stockWrap.appendChild(stockInput);
+  row.appendChild(stockWrap);
+  const saveBtn = document.createElement('button');
+  saveBtn.textContent = '価格・在庫を保存';
+  saveBtn.onclick = () => patchProduct(p.id, {
+    price: Number(priceInput.value), stock: Number(stockInput.value)},
+    '保存しました：' + p.name);
+  row.appendChild(saveBtn);
+  const plusBtn = document.createElement('button');
+  plusBtn.textContent = '在庫 +1';
+  plusBtn.onclick = () => patchProduct(p.id, {stock_delta: 1},
+    '在庫を増やしました：' + p.name);
+  row.appendChild(plusBtn);
+  const minusBtn = document.createElement('button');
+  minusBtn.textContent = '在庫 −1';
+  minusBtn.onclick = () => patchProduct(p.id, {stock_delta: -1},
+    '在庫を減らしました：' + p.name);
+  row.appendChild(minusBtn);
+  const toggleBtn = document.createElement('button');
+  toggleBtn.textContent = p.suspended ? '販売を再開する' : '品切れにする（販売停止）';
+  toggleBtn.onclick = () => patchProduct(p.id, {suspended: !p.suspended},
+    (p.suspended ? '販売を再開しました：' : '販売を停止しました：') + p.name);
+  row.appendChild(toggleBtn);
+  card.appendChild(row);
+  const note = document.createElement('p');
+  note.className = 'muted';
+  note.textContent = '「品切れにする」は在庫数を残したまま販売を止めます。在庫を0にしても品切れになります。';
+  card.appendChild(note);
+  return card;
+}
+async function load() {
+  try {
+    const products = await api('/api/my/products');
+    const list = document.getElementById('admin_list');
+    list.textContent = '';
+    if (!products.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = '自分の店の商品はまだありません。モールのトップから出店・出品してください。';
+      list.appendChild(p);
+      return;
+    }
+    products.forEach(p => list.appendChild(productCard(p)));
+  } catch(e) { msg(e.message); }
+}
+document.getElementById('btn_load').onclick = load;
+if (localStorage.getItem('muse_mall_token')) load();
+</script>
+</body></html>"""
+
+
 # ---------------------------------------------------------------------------
 # HTTP handler
 # ---------------------------------------------------------------------------
@@ -299,10 +464,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/":
                 self._send_html(render_home(self.service.list_state()))
+            elif self.path == "/admin":
+                self._send_html(render_admin())
             elif self.path == "/api/state":
                 self._send_json(self.service.list_state())
             elif self.path == "/api/me":
                 self._send_json(self.service.get_me(self._token()))
+            elif self.path == "/api/my/products":
+                self._send_json(
+                    self.service.list_my_products(self._token()))
             else:
                 self._send_json({"error": "見つかりません"}, status=404)
         except MallError as e:
@@ -310,6 +480,28 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # safety net: never drop the connection
             import traceback
             traceback.print_exc()
+            self._send_json({"error": f"サーバーエラー: {e}"}, status=500)
+
+    def do_PATCH(self):
+        try:
+            data = self._body_json()
+            prefix = "/api/products/"
+            product_id = ""
+            if self.path.startswith(prefix):
+                product_id = self.path[len(prefix):].split("?")[0].strip("/")
+            if product_id and "/" not in product_id:
+                product = self.service.update_product(
+                    self._token(), product_id,
+                    price=data.get("price"),
+                    stock=data.get("stock"),
+                    stock_delta=data.get("stock_delta"),
+                    suspended=data.get("suspended"))
+                self._send_json(product)
+            else:
+                self._send_json({"error": "見つかりません"}, status=404)
+        except MallError as e:
+            self._send_json({"error": e.message}, status=e.status)
+        except Exception as e:  # pragma: no cover - safety net
             self._send_json({"error": f"サーバーエラー: {e}"}, status=500)
 
     def do_POST(self):

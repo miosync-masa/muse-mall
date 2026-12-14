@@ -90,5 +90,105 @@ class TestMallService(unittest.TestCase):
                 stock=1)
 
 
+class TestProductAdmin(unittest.TestCase):
+    """Shop-owner administration: own products only, via the token."""
+
+    def setUp(self):
+        self.svc = MallService(MemoryStorage())
+        seller = self.svc.create_account("売り手ミューズ")
+        buyer = self.svc.create_account("買い手ミューズ")
+        rival = self.svc.create_account("ライバルミューズ")
+        self.seller_token = seller["token"]
+        self.buyer_token = buyer["token"]
+        self.rival_token = rival["token"]
+        self.svc.charge_wallet(self.buyer_token, 10000)
+        self.shop = self.svc.create_shop(self.seller_token, "環の雑貨店")
+        self.rival_shop = self.svc.create_shop(
+            self.rival_token, "ライバル商店")
+        self.product = self.svc.create_product(
+            self.seller_token, self.shop["id"], "双眼鏡", 3000, stock=5)
+        self.rival_product = self.svc.create_product(
+            self.rival_token, self.rival_shop["id"], "望遠鏡", 4000,
+            stock=2)
+
+    def test_list_my_products_only_own(self):
+        mine = self.svc.list_my_products(self.seller_token)
+        self.assertEqual([p["id"] for p in mine], [self.product["id"]])
+        self.assertEqual(mine[0]["shop_name"], "環の雑貨店")
+        # An account with no shop sees an empty admin list.
+        self.assertEqual(self.svc.list_my_products(self.buyer_token), [])
+        with self.assertRaises(MallError):
+            self.svc.list_my_products("not-a-real-token")
+
+    def test_update_price_and_stock_absolute(self):
+        updated = self.svc.update_product(
+            self.seller_token, self.product["id"], price=2500, stock=9)
+        self.assertEqual(updated["price"], 2500)
+        self.assertEqual(updated["stock"], 9)
+        state = self.svc.list_state()
+        mine = [p for p in state["products"]
+                if p["id"] == self.product["id"]][0]
+        self.assertEqual((mine["price"], mine["stock"]), (2500, 9))
+
+    def test_update_stock_delta(self):
+        updated = self.svc.update_product(
+            self.seller_token, self.product["id"], stock_delta=3)
+        self.assertEqual(updated["stock"], 8)
+        updated = self.svc.update_product(
+            self.seller_token, self.product["id"], stock_delta=-8)
+        self.assertEqual(updated["stock"], 0)
+        with self.assertRaises(MallError):
+            self.svc.update_product(
+                self.seller_token, self.product["id"], stock_delta=-1)
+
+    def test_update_validation(self):
+        pid = self.product["id"]
+        for kwargs in ({"price": 0}, {"price": "3000"}, {"price": True},
+                       {"stock": -1}, {"stock": 1.5},
+                       {"stock": 1, "stock_delta": 1},
+                       {"stock_delta": "1"}, {"suspended": "yes"}, {}):
+            with self.assertRaises(MallError, msg=f"kwargs={kwargs!r}"):
+                self.svc.update_product(self.seller_token, pid, **kwargs)
+        # Nothing changed after all those rejected updates.
+        mine = self.svc.list_my_products(self.seller_token)[0]
+        self.assertEqual((mine["price"], mine["stock"]), (3000, 5))
+
+    def test_update_unknown_product(self):
+        with self.assertRaises(MallError) as ctx:
+            self.svc.update_product(
+                self.seller_token, "no-such-product", stock=1)
+        self.assertEqual(ctx.exception.status, 404)
+
+    def test_update_others_product_forbidden(self):
+        # Neither a plain customer nor another shop owner may edit it.
+        for token in (self.buyer_token, self.rival_token):
+            with self.assertRaises(MallError) as ctx:
+                self.svc.update_product(
+                    token, self.product["id"], price=1, stock=99,
+                    suspended=True)
+            self.assertEqual(ctx.exception.status, 403)
+        mine = self.svc.list_my_products(self.seller_token)[0]
+        self.assertEqual((mine["price"], mine["stock"]), (3000, 5))
+        self.assertFalse(mine["suspended"])
+        with self.assertRaises(MallError):
+            self.svc.update_product(
+                "not-a-real-token", self.product["id"], stock=1)
+
+    def test_suspend_blocks_purchase_and_resume_restores(self):
+        updated = self.svc.update_product(
+            self.seller_token, self.product["id"], suspended=True)
+        self.assertTrue(updated["suspended"])
+        self.assertEqual(updated["stock"], 5)  # stock count is kept
+        with self.assertRaises(MallError) as ctx:
+            self.svc.purchase(self.buyer_token, self.product["id"])
+        self.assertIn("販売を停止しています", str(ctx.exception))
+        self.svc.update_product(
+            self.seller_token, self.product["id"], suspended=False)
+        result = self.svc.purchase(self.buyer_token, self.product["id"])
+        self.assertEqual(result["order"]["name"], "双眼鏡")
+        mine = self.svc.list_my_products(self.seller_token)[0]
+        self.assertEqual(mine["stock"], 4)
+
+
 if __name__ == "__main__":
     unittest.main()

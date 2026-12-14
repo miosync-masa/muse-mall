@@ -15,7 +15,7 @@
 
 | ファイル | 役割 |
 |---|---|
-| `app.py` | HTTP 層（`ThreadingHTTPServer`）＋サーバー描画 HTML／最小 JS |
+| `app.py` | HTTP 層（`ThreadingHTTPServer`）＋サーバー描画 HTML（トップ／店主管理画面）／最小 JS |
 | `service.py` | 業務ロジック（HTTP 非依存）。残高・在庫・倉庫のルールはここ |
 | `storage.py` | 保存層。`UpstashStorage`（REST）と `MemoryStorage`（ローカル用）の 2 実装 |
 | `tests/test_service.py` | `unittest`（MemoryStorage 使用） |
@@ -98,6 +98,20 @@ curl -s $BASE/api/state
 curl -s -X POST $BASE/api/purchase -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"product_id":"…"}'
+
+# 店主管理（ブラウザでは /admin の管理画面からも操作できます）
+
+# 自分の店の商品一覧
+curl -s $BASE/api/my/products -H "Authorization: Bearer $TOKEN"
+
+# 自分の商品の価格・在庫・販売状態を変更（他店の商品は変更できません）
+#   price       : 価格の直接指定
+#   stock       : 在庫の直接指定
+#   stock_delta : 在庫の増減（stock と同時指定は不可）
+#   suspended   : true で販売停止（在庫数は保持）、false で販売再開
+curl -s -X PATCH $BASE/api/products/… -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"price":2500,"stock_delta":3}'
 ```
 
 主なエラーメッセージ：`残高が不足しています`／`売り切れです`／
@@ -130,7 +144,7 @@ URL を使う手もあります。
 | `accounts` | Set | account id 一覧 |
 | `shop:{id}` | Hash | `owner_id`, `owner_name`, `name`, `tagline`, `created_at` |
 | `shops` | Set | shop id 一覧 |
-| `product:{id}` | Hash | `shop_id`, `name`, `price`, `image_url`, `stock`, `seq`, `created_at` |
+| `product:{id}` | Hash | `shop_id`, `name`, `price`, `image_url`, `stock`, `suspended`（`"0"`/`"1"`、販売停止フラグ）, `seq`, `created_at` |
 | `products` | Set | product id 一覧（並びは `seq` で管理） |
 | `seq:product` | String(counter) | 商品の新着順シーケンス |
 | `warehouse:{account_id}` | List(JSON) | 購入したアイテム |
@@ -146,6 +160,7 @@ URL を使う手もあります。
   登録時に残高を決める仕組みはモールらしくないので廃止しました。
 - **トークンはベアラ資格情報** です。漏れたらそのアカウントの残高を
   使われます。再発行・失効の仕組みは未実装です。
-- 画像は URL 参照のみ（アップロード機能なし）。在庫の補充は
-  再出品で対応してください（編集 API は未実装）。
-- 認証はトークンのみ。管理画面、検索、手数料、返品等はありません。
+- 画像は URL 参照のみ（アップロード機能なし）。
+- 認証はトークンのみ。検索、手数料、返品等はありません。
+  店主向けの管理画面（`/admin`）はあり、自分の店の商品の価格・
+  在庫・販売停止/再開を変更できます（他店の商品は変更できません）。
